@@ -1,47 +1,71 @@
-import { DataTypes } from 'sequelize';
-import { sequelize } from '../config/db.js';
+import { randomUUID } from 'crypto';
+import { getDb } from '../config/db.js';
 
-export const File = sequelize.define('File', {
-    id: {
-        type: DataTypes.INTEGER,
-        autoIncrement: true,
-        primaryKey: true
+export const File = {
+    create({
+        original_name,
+        filename,
+        path = null,
+        size,
+        compressed_path = null,
+        compressed_size = null,
+        compression_percentage = null,
+        expires_at = null
+    }) {
+        const db = getDb();
+        const download_token = randomUUID();
+        const expiresAtIso = expires_at instanceof Date ? expires_at.toISOString() : expires_at;
+        const uploadTimeIso = new Date().toISOString();
+
+        const stmt = db.prepare(`
+            INSERT INTO files (
+                download_token,
+                original_name,
+                filename,
+                path,
+                size,
+                compressed_path,
+                compressed_size,
+                compression_percentage,
+                expires_at,
+                upload_time
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `);
+
+        const result = stmt.run(
+            download_token,
+            original_name,
+            filename,
+            path,
+            size,
+            compressed_path,
+            compressed_size,
+            compression_percentage,
+            expiresAtIso,
+            uploadTimeIso
+        );
+
+        return this.findById(Number(result.lastInsertRowid));
     },
-    original_name: {
-        type: DataTypes.STRING,
-        allowNull: false
+
+    findById(id) {
+        const db = getDb();
+        return db.prepare('SELECT * FROM files WHERE id = ?').get(id) || null;
     },
-    filename: {
-        type: DataTypes.STRING,
-        allowNull: false
+
+    findByToken(downloadToken) {
+        const db = getDb();
+        return db.prepare('SELECT * FROM files WHERE download_token = ?').get(downloadToken) || null;
     },
-    path: {
-        type: DataTypes.STRING,
-        allowNull: true
+
+    findExpired(beforeDate = new Date()) {
+        const db = getDb();
+        const cutoff = beforeDate instanceof Date ? beforeDate.toISOString() : beforeDate;
+        return db.prepare('SELECT * FROM files WHERE expires_at IS NOT NULL AND expires_at < ?').all(cutoff);
     },
-    size: {
-        type: DataTypes.INTEGER,
-        allowNull: false
-    },
-    compressed_path: {
-        type: DataTypes.STRING,
-        allowNull: true
-    },
-    compressed_size: {
-        type: DataTypes.INTEGER,
-        allowNull: true
-    },
-    compression_percentage: {
-        type: DataTypes.FLOAT,
-        allowNull: true
-    },
-    expires_at: {
-        type: DataTypes.DATE,
-        allowNull: true
+
+    deleteById(id) {
+        const db = getDb();
+        return db.prepare('DELETE FROM files WHERE id = ?').run(id);
     }
-}, {
-    tableName: 'files',
-    timestamps: true,
-    createdAt: 'upload_time',
-    updatedAt: false
-});
+};

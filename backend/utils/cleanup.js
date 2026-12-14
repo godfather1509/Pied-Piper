@@ -1,22 +1,14 @@
 import fs from 'fs/promises';
-import { Op } from 'sequelize';
 import { File } from '../models/File.js';
 
 /**
- * Deletes files from disk and their records from the database if they have expired.
+ * Deletes files from disk and their records from SQLite if they have expired.
  */
 export const cleanupExpiredFiles = async () => {
     try {
         console.log('--- Running Scheduled Cleanup ---');
-        
-        // Find all records where expires_at is less than the current time
-        const expiredFiles = await File.findAll({
-            where: {
-                expires_at: {
-                    [Op.lt]: new Date()
-                }
-            }
-        });
+
+        const expiredFiles = File.findExpired(new Date());
 
         if (expiredFiles.length === 0) {
             console.log('No expired files found.');
@@ -33,15 +25,13 @@ export const cleanupExpiredFiles = async () => {
                     await fs.unlink(filePath);
                     console.log(`Deleted file: ${filePath}`);
                 } catch (unlinkErr) {
-                    // Ignore error if file doesn't exist on disk
                     if (unlinkErr.code !== 'ENOENT') {
                         console.error(`Error deleting file ${filePath}:`, unlinkErr);
                     }
                 }
             }
 
-            // Delete the database record
-            await fileRecord.destroy();
+            File.deleteById(fileRecord.id);
             console.log(`Removed DB record for: ${fileRecord.original_name}`);
         }
 
@@ -56,9 +46,6 @@ export const cleanupExpiredFiles = async () => {
  * @param {number} intervalMs - Frequency of checks (default: 1 hour)
  */
 export const startFileCleanup = (intervalMs = 60 * 60 * 1000) => {
-    // Run once immediately on start
     cleanupExpiredFiles();
-    
-    // Then run on interval
     setInterval(cleanupExpiredFiles, intervalMs);
 };

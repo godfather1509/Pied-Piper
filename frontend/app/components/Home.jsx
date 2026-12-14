@@ -5,15 +5,16 @@ const Home = () => {
     const [file, setFile] = useState(null);
     const [isUploading, setIsUploading] = useState(false);
     const [isUploaded, setIsUploaded] = useState(false);
-    const [isDownloading, setIsDownloading] = useState(false);
     const [downloadLink, setDownloadLink] = useState("");
     const [isCopied, setIsCopied] = useState(false);
     const [metadata, setMetadata] = useState(null);
+    const [errorMessage, setErrorMessage] = useState("");
 
-    const UPLOAD_API = "http://localhost:5000/api/file/upload";
+    const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
+    const UPLOAD_API = `${API_BASE}/api/file/upload`;
 
     const formatBytes = (bytes, decimals = 2) => {
-        if (!bytes || bytes === 0) return '0 Bytes';
+        if (bytes === null || bytes === undefined || bytes === 0) return '0 Bytes';
         const k = 1024;
         const dm = decimals < 0 ? 0 : decimals;
         const sizes = ['Bytes', 'KB', 'MB', 'GB', 'TB'];
@@ -28,16 +29,18 @@ const Home = () => {
             setIsCopied(false);
             setIsUploaded(false);
             setMetadata(null);
+            setErrorMessage("");
         }
     };
 
     const handleUpload = async () => {
         if (!file) {
-            alert("Please select a file.");
+            setErrorMessage("Please select a .txt file first.");
             return;
         }
 
         setIsUploading(true);
+        setErrorMessage("");
         const formData = new FormData();
         formData.append('file', file);
 
@@ -46,15 +49,16 @@ const Home = () => {
                 method: 'POST',
                 body: formData,
             });
-            if (!response.ok) throw new Error("Upload failed");
-            const data = await response.json();
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) {
+                throw new Error(data.message || "Upload failed");
+            }
             setDownloadLink(data.downloadLink);
             setMetadata(data.metadata);
             setIsUploaded(true);
-            // alert("File uploaded successfully! You can now copy the compressed file link.");
         } catch (error) {
             console.error(error);
-            alert("Error uploading file: " + error.message);
+            setErrorMessage(error.message || "Error uploading file");
         } finally {
             setIsUploading(false);
         }
@@ -69,9 +73,13 @@ const Home = () => {
             setTimeout(() => setIsCopied(false), 2000);
         } catch (err) {
             console.error('Failed to copy: ', err);
-            alert("Failed to copy link to clipboard");
+            setErrorMessage("Failed to copy link to clipboard");
         }
     };
+
+    const clampedPercentage = metadata
+        ? Math.max(0, Math.min(100, metadata.compressionPercentage ?? 0))
+        : 0;
 
     return (
         <div className="min-h-screen flex items-center justify-center p-6 bg-gradient-to-br from-gray-900 to-black text-white">
@@ -100,6 +108,12 @@ const Home = () => {
                         </div>
                     </div>
 
+                    {errorMessage && (
+                        <div className="p-3 rounded-xl bg-red-500/15 border border-red-500/40 text-red-300 text-sm text-left">
+                            {errorMessage}
+                        </div>
+                    )}
+
                     <button
                         onClick={handleUpload}
                         disabled={isUploading || !file}
@@ -116,7 +130,7 @@ const Home = () => {
                                 </svg>
                                 Uploading...
                             </span>
-                        ) : 'Send to Backend'}
+                        ) : 'Compress & Upload'}
                     </button>
                 </div>
 
@@ -126,40 +140,44 @@ const Home = () => {
                     <div className="h-px bg-gray-700 flex-1"></div>
                 </div>
 
-                {/* Copy Link Section */}
+                {/* Copy & Download Link Section */}
                 <div className="space-y-5">
-                    <button
-                        onClick={handleCopyLink}
-                        disabled={isDownloading || !isUploaded}
-                        className={`w-full py-4 rounded-xl font-bold text-white transition-all transform active:scale-[0.98] flex items-center justify-center gap-2 ${isDownloading || !isUploaded
-                            ? 'bg-gray-600 cursor-not-allowed opacity-70'
-                            : isCopied ? 'bg-green-600' : 'bg-green-600 hover:bg-green-500 cursor-pointer'
-                            }`}
-                    >
-                        {isDownloading ? (
-                            <span className="flex items-center justify-center gap-2">
-                                <svg className="animate-spin h-5 w-5 text-white" viewBox="0 0 24 24">
-                                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none"></circle>
-                                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
-                                </svg>
-                                Fetching Link...
-                            </span>
-                        ) : isCopied ? (
-                            <>
-                                <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                                </svg>
-                                Link Copied!
-                            </>
-                        ) : (
-                            <>
-                                <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 022-2h2a2 2 0 022 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3" />
-                                </svg>
-                                Copy Link
-                            </>
+                    <div className="flex gap-3">
+                        <button
+                            onClick={handleCopyLink}
+                            disabled={!isUploaded}
+                            className={`flex-1 py-4 rounded-xl font-bold text-white transition-all transform active:scale-[0.98] flex items-center justify-center gap-2 ${!isUploaded
+                                ? 'bg-gray-600 cursor-not-allowed opacity-70'
+                                : 'bg-green-600 hover:bg-green-500 cursor-pointer'
+                                }`}
+                        >
+                            {isCopied ? (
+                                <>
+                                    <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                                    </svg>
+                                    Link Copied!
+                                </>
+                            ) : (
+                                <>
+                                    <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3" />
+                                    </svg>
+                                    Copy Link
+                                </>
+                            )}
+                        </button>
+
+                        {isUploaded && downloadLink && (
+                            <a
+                                href={downloadLink}
+                                className="px-5 py-4 rounded-xl font-bold text-white bg-indigo-600 hover:bg-indigo-500 transition-all flex items-center justify-center"
+                            >
+                                Download
+                            </a>
                         )}
-                    </button>
+                    </div>
+
                     {metadata && (
                         <div className="mt-8 p-6 bg-gray-900/60 rounded-2xl border border-gray-700/50 text-left space-y-4">
                             <h3 className="text-sm font-bold text-gray-400 uppercase tracking-wider mb-2">Compression Stats</h3>
@@ -181,7 +199,7 @@ const Home = () => {
                                 <div className="w-full bg-gray-700 rounded-full h-2">
                                     <div
                                         className="bg-blue-600 h-2 rounded-full transition-all duration-1000"
-                                        style={{ width: `${metadata.compressionPercentage}%` }}
+                                        style={{ width: `${clampedPercentage}%` }}
                                     ></div>
                                 </div>
                             </div>

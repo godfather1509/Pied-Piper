@@ -1,43 +1,59 @@
-import mysql from 'mysql2/promise';
-import { Sequelize } from 'sequelize';
+import fs from 'fs';
+import path from 'path';
+import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
+
 dotenv.config();
 
-const dbName = process.env.DB_NAME || 'compressor_file_db';
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const defaultDbPath = path.resolve(__dirname, '../data/pied_piper.sqlite');
+const dbPath = process.env.SQLITE_PATH
+  ? path.resolve(__dirname, '..', process.env.SQLITE_PATH)
+  : defaultDbPath;
 
-export const sequelize = new Sequelize(
-  dbName,
-  process.env.DB_USER || 'root',
-  process.env.DB_PASSWORD || 'root',
-  {
-    host: process.env.DB_HOST || 'localhost',
-    dialect: 'mysql',
-    logging: false, // Set to console.log to see SQL queries
+let dbInstance = null;
+
+export const getDb = () => {
+  if (!dbInstance) {
+    throw new Error('SQLite database has not been initialized. Call connectionDB() first.');
   }
-); 
-// initialize Sequelize with database credentials
+  return dbInstance;
+};
+
+export const closeDB = () => {
+  if (dbInstance) {
+    dbInstance.close();
+    dbInstance = null;
+  }
+};
 
 export const connectionDB = async () => {
   try {
-    // 1. Connect temporarily without selecting a database just to ensure it exists
-    const connection = await mysql.createConnection({
-      host: process.env.DB_HOST || 'localhost',
-      user: process.env.DB_USER || 'root',
-      password: process.env.DB_PASSWORD || 'root'
-    });
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
 
-    await connection.query(`CREATE DATABASE IF NOT EXISTS \`${dbName}\``); // this will create database if not exists
-    await connection.end(); // close the temporary connection
+    dbInstance = new DatabaseSync(dbPath);
+    dbInstance.exec('PRAGMA journal_mode = WAL;');
+    dbInstance.exec(`
+      CREATE TABLE IF NOT EXISTS files (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        download_token TEXT UNIQUE NOT NULL,
+        original_name TEXT NOT NULL,
+        filename TEXT NOT NULL,
+        path TEXT,
+        size INTEGER NOT NULL,
+        compressed_path TEXT,
+        compressed_size INTEGER,
+        compression_percentage REAL,
+        expires_at TEXT,
+        upload_time TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+    `);
 
-    // 2. Authenticate Sequelize with the database
-    await sequelize.authenticate();
-    console.log('Connection to MySQL has been established successfully via Sequelize.');
-
-    // 3. Sync all models with the database (creates tables if they don't exist)
-    await sequelize.sync({ alter: true });
-    console.log('Database models synced successfully.');
-
+    console.log(`Connected to SQLite database at ${dbPath}`);
   } catch (error) {
-    console.error('Unable to connect to the database:', error);
+    console.error('Unable to initialize SQLite database:', error);
+    throw error;
   }
 };

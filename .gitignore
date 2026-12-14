@@ -3,3 +3,9 @@ node_modules
 .env
 file.txt
 uploads
+*.sqlite
+*.sqlite-*
+backend/data
+*.sqlite
+*.sqlite-*
+backend/data

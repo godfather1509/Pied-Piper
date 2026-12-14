@@ -1,50 +1,43 @@
-import dotenv from 'dotenv'
-import { Encoder } from './encoder.js'
-import { Decoder } from './decoder.js'
-import fs from 'fs'
-import fsPromise from 'fs/promises'
-import { File } from '../models/File.js'
+import dotenv from 'dotenv';
+import { Encoder } from './encoder.js';
+import { Decoder } from './decoder.js';
+import fs from 'fs';
+import fsPromise from 'fs/promises';
+import { File } from '../models/File.js';
 
-dotenv.config()
+dotenv.config();
 
 export const uploadFile = async (req, res) => {
-    try {
-        if (!req.file) {
-            return res.status(400).json({ success: false, message: 'No file uploaded or invalid file type. Only .txt allows.' });
-        }
-        const file = req.file;
+    const file = req.file;
 
-        // Perform compression
+    try {
+        if (!file) {
+            return res.status(400).json({
+                success: false,
+                message: 'No file uploaded or invalid file type. Only .txt files are allowed.'
+            });
+        }
+
         const compressedFile = await Encoder(file.path);
 
-        // Delete the original uploaded file from disk
-        if (fs.existsSync(file.path)) {
-            await fsPromise.unlink(file.path);
+        const compressedPath = typeof compressedFile === 'string'
+            ? compressedFile
+            : (compressedFile?.path ?? null);
+        const compressedSize = typeof compressedFile === 'object' && compressedFile?.size !== undefined
+            ? compressedFile.size
+            : null;
+
+        let compressionPercentage = 0;
+        if (compressedSize !== null && file.size > 0) {
+            compressionPercentage = parseFloat(((file.size - compressedSize) / file.size * 100).toFixed(2));
         }
 
-        let compressedPath = null;
-        let compressedSize = null;
-        let compressionPercentage = null;
-
-        if (compressedFile) {
-            // Flexible processing to handle returning a string or an object { path, size }
-            compressedPath = typeof compressedFile === 'string' ? compressedFile : (compressedFile.path || null);
-            compressedSize = typeof compressedFile === 'object' && compressedFile.size ? compressedFile.size : null;
-
-            if (compressedSize !== null && file.size > 0) {
-                // Compression % calculation: ((original - compressed) / original) * 100
-                compressionPercentage = parseFloat(((file.size - compressedSize) / file.size * 100).toFixed(2));
-            }
-        }
-
-        // Set expiry to 24 hours from now
         const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
 
-        // Save file info inside a safe transaction
-        const fileRecord = await File.create({
+        const fileRecord = File.create({
             original_name: file.originalname,
             filename: file.filename,
-            path: null, // Original file deleted
+            path: null,
             size: file.size,
             compressed_path: compressedPath,
             compressed_size: compressedSize,
@@ -52,8 +45,7 @@ export const uploadFile = async (req, res) => {
             expires_at: expiresAt
         });
 
-        // Generate the dynamic download link for the response
-        const downloadLink = `${req.protocol}://${req.get('host')}/api/file/download/${fileRecord.id}`;
+        const downloadLink = `${req.protocol}://${req.get('host')}/api/file/download/${fileRecord.download_token}`;
 
         res.status(201).json({
             success: true,
@@ -67,6 +59,7 @@ export const uploadFile = async (req, res) => {
             },
             file: {
                 id: fileRecord.id,
+                download_token: fileRecord.download_token,
                 original_name: fileRecord.original_name,
                 filename: fileRecord.filename,
                 path: fileRecord.path,
@@ -78,56 +71,59 @@ export const uploadFile = async (req, res) => {
             }
         });
     } catch (error) {
-        console.error("Error in uploadFile: ", error);
-        res.status(500).json({ success: false, message: 'Server error during file upload', error: error.message });
+        console.error('Error in uploadFile:', error);
+        res.status(500).json({
+            success: false,
+            message: 'Server error during file upload',
+            error: error.message
+        });
+    } finally {
+        if (file?.path && fs.existsSync(file.path)) {
+            await fsPromise.unlink(file.path).catch((unlinkErr) => {
+                console.error('Error deleting temporary upload:', unlinkErr);
+            });
+        }
     }
-}
+};
 
 export const downloadFile = async (req, res) => {
-    // this function gets executed when user clicks on download link
     try {
-        const { id } = req.params; // get id of file
-        const fileRecord = await File.findByPk(id); // find file in database using id
+        const { id } = req.params;
+        const fileRecord = File.findByToken(id);
 
         if (!fileRecord) {
             return res.status(404).json({ success: false, message: 'File not found' });
         }
 
-        // Check for expiry
         if (fileRecord.expires_at && new Date() > new Date(fileRecord.expires_at)) {
-            // this will execute when user tries to download file from expired link
-            // delete file from server disk
-            if (fs.existsSync(fileRecord.compressed_path)) {
+            if (fileRecord.compressed_path && fs.existsSync(fileRecord.compressed_path)) {
                 await fsPromise.unlink(fileRecord.compressed_path);
             }
-            // delete file from database
-            await fileRecord.destroy();
+            File.deleteById(fileRecord.id);
             return res.status(410).json({ success: false, message: 'Link has expired' });
         }
 
         const filePath = fileRecord.compressed_path || fileRecord.path;
 
-
         if (filePath && fs.existsSync(filePath)) {
-            // Generate temporary decompressed file
             const decompressedFile = await Decoder(filePath);
 
-            // Download the file and then delete it from the server disk
             res.download(decompressedFile.path, fileRecord.original_name, (err) => {
                 if (err) {
-                    console.error("Error during download:", err);
+                    console.error('Error during download:', err);
                 }
 
-                // Delete the decompressed file regardless of success or error
                 fs.unlink(decompressedFile.path, (unlinkErr) => {
-                    if (unlinkErr) console.error("Error deleting decompressed file:", unlinkErr);
+                    if (unlinkErr && unlinkErr.code !== 'ENOENT') {
+                        console.error('Error deleting decompressed file:', unlinkErr);
+                    }
                 });
             });
         } else {
             res.status(404).json({ success: false, message: 'File not found on server' });
         }
     } catch (error) {
-        console.error("Error in downloadFile: ", error);
+        console.error('Error in downloadFile:', error);
         res.status(500).json({ success: false, message: 'Server error', error: error.message });
     }
-}
+};
